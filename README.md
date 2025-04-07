@@ -1,49 +1,50 @@
-# 3D Spatial Audio Scene Demo
+# 3D Spatial Audio Scene Demo (Web Audio API)
 
-This project demonstrates a basic 3D scene using Three.js, incorporating spatial audio using the standard **Web Audio API** (`AudioListener` and `PannerNode`).
+This project demonstrates a basic 3D scene using Three.js with spatial audio implemented using the standard **Web Audio API's `PannerNode` and `AudioListener`**.
+
+**Note:** This demo uses the browser's built-in spatialization capabilities. It does **not** use a dedicated raytracing audio library like Resonance Audio (which proved difficult to integrate directly via CDN for web deployment). Therefore, it lacks advanced features like geometry-based occlusion, reflection, and reverb.
 
 ## Features
 
-*   **3D Scene:** A simple environment with a floor, walls, and a visual representation of a sound source (red sphere), rendered using Three.js.
-*   **First-Person Controls:** Navigate the scene using WASD keys and the mouse (Pointer Lock Controls). Click the screen to lock the mouse.
-*   **Spatial Audio Playback:** An audio source (loaded from a file specified in `main.js`) can be toggled on/off and played.
-*   **Web Audio API Spatialization:**
-    *   The demo uses the browser's built-in Web Audio API for 3D audio positioning.
-    *   The `AudioContext.listener` position and orientation are updated based on the camera's movement and rotation.
-    *   A `PannerNode` is used to position the audio source in 3D space, corresponding to the red sphere's location. The `HRTF` panning model is used for a more realistic 3D effect (browser/OS support dependent).
-    *   Sound volume decreases with distance from the source based on the `inverse` distance model.
+*   **3D Scene:** A simple environment with a floor, walls, and a visual representation of a sound source, rendered using Three.js.
+*   **First-Person Controls:** Navigate the scene using WASD keys and the mouse (Pointer Lock Controls).
+*   **Spatial Audio Playback (Web Audio API):**
+    *   An audio source (currently a generated beep, ideally loaded from a file) can be toggled on/off and played.
+    *   The sound is spatialized using the `PannerNode`, which positions the audio in 3D space relative to the `AudioListener` (which follows the camera).
+    *   Panning uses the `HRTF` model for higher quality directional audio.
+    *   Distance attenuation is applied, making the sound quieter as you move away from the source.
 *   **Volume Control:** A slider adjusts the master volume.
 
 ## How it Works
 
 1.  **Three.js Setup:** Creates the visual 3D scene, camera, lighting, and geometry (floor, walls, sound source sphere).
-2.  **Pointer Lock Controls:** Allows the user to look around and move within the scene like in a first-person game after clicking the screen.
+2.  **Pointer Lock Controls:** Allows the user to look around and move within the scene like in a first-person game.
 3.  **Web Audio API:**
-    *   An `AudioContext` is created when the user enables audio.
-    *   An `Audio` element loads and controls the playback of the sound file (an example roar sound is used by default, path defined in `main.js`).
+    *   An `AudioContext` is created on user interaction (enabling audio).
+    *   An `Audio` element is used to load/contain the sound (currently generated via `OfflineAudioContext`, then assigned as a Blob URL).
     *   A `MediaElementAudioSourceNode` connects the `Audio` element to the Web Audio graph.
-    *   A `PannerNode` takes the audio source and positions it in 3D space relative to the listener. Its position is updated every frame based on the red sphere's position.
-    *   The `AudioContext.listener` represents the user's ears. Its position and orientation are updated every frame based on the camera's position and direction.
-    *   A `GainNode` controls the master volume before the audio reaches the `AudioContext.destination` (speakers).
-4.  **Animation Loop:** Continuously updates user movement controls, renders the Three.js scene, and updates the Web Audio API `listener` and `PannerNode` parameters to spatialize the audio according to the current scene state.
+    *   An `AudioListener` (part of the `AudioContext`) represents the listener's position and orientation in 3D space. Its properties are continuously updated based on the Three.js camera's position and orientation.
+    *   A `PannerNode` is created for the sound source. Its position is continuously updated based on the red sphere's position in the Three.js scene. It handles the 3D positioning calculations relative to the listener.
+    *   A `GainNode` controls the master volume.
+    *   The audio graph connects like this: `Audio Element -> MediaElementAudioSourceNode -> PannerNode -> GainNode (Master Volume) -> AudioContext Destination (Speakers)`.
+4.  **Animation Loop:** Continuously updates controls, renders the Three.js scene, and updates the `AudioListener` (camera) and `PannerNode` (sound source) positions/orientations for the spatial audio system.
 
 ## Running the Demo
 
 1.  You need a local web server to serve the `index.html` file due to security restrictions (CORS) when loading modules. A simple way is using Python: `python -m http.server` or Node.js: `npx serve`.
-2.  Open your web browser and navigate to the local server address (e.g., `http://localhost:8000` or `http://localhost:3000` depending on the server).
-3.  Click the "Enable Audio" checkbox. This initializes the AudioContext.
-4.  Click anywhere on the scene to lock the mouse pointer for controls.
+2.  Open your web browser and navigate to the local server address (e.g., `http://localhost:8000`).
+3.  Click the "Enable Audio" checkbox. This initializes the `AudioContext`.
+4.  Click anywhere on the scene to lock the mouse pointer for controls. This might also be required by the browser to allow audio playback.
 5.  Use WASD keys to move and the mouse to look around.
-6.  Click the "Play Sound" button to toggle the sound on/off.
+6.  Click the "Play Sound" button to toggle the sound on/off. (Note: The beep generation might take a moment on the first click).
 7.  Listen as the perceived sound changes direction and volume based on your position and orientation relative to the red sphere.
 
-## Customization
+## Limitations & Next Steps
 
-*   **Audio File:** To use your own sound, change the `audioElement.src = '...'` line in `main.js` to the path of your desired audio file (e.g., `/audio/my-sound.mp3`). Ensure the file is accessible by the local server.
-*   **Spatialization Parameters:** You can experiment with the `PannerNode` properties (`distanceModel`, `refDistance`, `rolloffFactor`, etc.) in `main.js` to change how the sound behaves in the 3D space.
+*   **Basic Spatialization Only:** Uses the standard `PannerNode`. Does not simulate effects based on the environment geometry (the walls currently have no effect on the sound). True raytraced audio (simulating reflections, occlusion, reverb based on walls) requires more specialized libraries or the upcoming WebGPU audio features.
+*   **Generated Sound:** The current beep sound is generated programmatically using `OfflineAudioContext`. For better results, replace the beep generation/loading logic with code to load an actual audio file (`.wav`, `.mp3`, `.ogg`). Ensure the file path is correct and accessible by the server.
+*   **Performance:** While `PannerNode` is generally efficient, complex scenes with many sources could still require optimization.
+*   **Cross-Browser Compatibility:** Ensure the Web Audio API features (`PannerNode` models, `AudioListener` properties) used are compatible with target browsers. Some older browsers might have different API naming conventions (handled partially in the code) or lack HRTF support.
 
-## Limitations
+This example provides a functional demonstration of basic 3D spatial audio using standard web technologies.
 
-*   **No Raytracing/Occlusion/Reverb:** This demo uses the standard Web Audio API `PannerNode`, which provides 3D positioning and distance attenuation. It does **not** simulate advanced acoustic effects like sound obstruction (occlusion), reflections, or reverberation based on the visual geometry (walls). Implementing those effects typically requires more complex techniques or specialized libraries (like the originally intended Resonance Audio, which requires more setup).
-*   **HRTF Quality:** The quality of the 3D audio effect using the `HRTF` panning model can vary depending on the browser and operating system implementation.
-*   **Performance:** While generally efficient, complex scenes with many audio sources using `PannerNode` could eventually impact performance.
