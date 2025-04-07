@@ -10,9 +10,10 @@ document.body.appendChild(renderer.domElement);
 
 // --- Audio Context and Web Audio API Spatialization ---
 let audioContext;
-let pannerNode; 
-let audioElement; 
-let sourceElement; 
+let pannerNode;
+let audioElement;
+let sourceElement;
+let audioSourceUrl = null; // Store the generated blob URL
 
 const volumeSlider = document.getElementById('volume');
 const enableAudioCheckbox = document.getElementById('enableAudio');
@@ -20,57 +21,97 @@ const playSoundButton = document.getElementById('playSound');
 let isAudioEnabled = false;
 let masterGain;
 
+// --- Error Handling for Pointer Lock ---
+function handlePointerLockError(err) {
+    // Check if the error is the specific "exited the lock" error
+    if (err && err.message && err.message.includes("exited the lock")) {
+        console.warn("Pointer lock exited before operation completed:", err.message);
+        // Potentially reset UI states if needed, but often just ignoring is fine
+    } else if (err instanceof DOMException && err.name === 'NotAllowedError') {
+         console.warn("Audio playback failed, likely due to user interaction policy:", err);
+         // Inform the user they might need to interact again
+         // Optionally update UI to reflect paused state
+         if(audioElement && !audioElement.paused) {
+            audioElement.pause(); // Ensure consistent state
+            // Update button text/state if needed
+         }
+    }
+     else {
+        console.error("An unexpected error occurred:", err);
+    }
+}
+
 function initAudio() {
     if (!audioContext) {
-        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        try {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
 
-        // --- Web Audio API Setup ---
-        const listener = audioContext.listener;
-        if(listener && typeof listener.positionX === 'object') { 
-            listener.positionX.value = camera.position.x;
-            listener.positionY.value = camera.position.y;
-            listener.positionZ.value = camera.position.z;
-        } else if (listener && typeof listener.setPosition === 'function') { 
-             listener.setPosition(camera.position.x, camera.position.y, camera.position.z);
+            // --- Web Audio API Setup ---
+            const listener = audioContext.listener;
+            if(listener && typeof listener.positionX === 'object') {
+                listener.positionX.value = camera.position.x;
+                listener.positionY.value = camera.position.y;
+                listener.positionZ.value = camera.position.z;
+            } else if (listener && typeof listener.setPosition === 'function') {
+                 listener.setPosition(camera.position.x, camera.position.y, camera.position.z);
+            }
+
+            masterGain = audioContext.createGain();
+            masterGain.gain.value = parseFloat(volumeSlider.value);
+            masterGain.connect(audioContext.destination);
+
+            audioElement = new Audio();
+            // audioElement.src set later by createBeepDataURL or if replaced by a file path
+            audioElement.crossOrigin = 'anonymous';
+            audioElement.loop = true;
+
+            sourceElement = audioContext.createMediaElementSource(audioElement);
+
+            pannerNode = audioContext.createPanner();
+            pannerNode.panningModel = 'HRTF';
+            pannerNode.distanceModel = 'inverse';
+            pannerNode.refDistance = 1;
+            pannerNode.maxDistance = 100;
+            pannerNode.rolloffFactor = 1;
+            pannerNode.coneInnerAngle = 360;
+            pannerNode.coneOuterAngle = 0;
+            pannerNode.coneOuterGain = 0;
+
+            const sourceInitialPos = new THREE.Vector3(5, 1, -5);
+            if (typeof pannerNode.positionX === 'object') {
+                pannerNode.positionX.value = sourceInitialPos.x;
+                pannerNode.positionY.value = sourceInitialPos.y;
+                pannerNode.positionZ.value = sourceInitialPos.z;
+            } else if (typeof pannerNode.setPosition === 'function') {
+                pannerNode.setPosition(sourceInitialPos.x, sourceInitialPos.y, sourceInitialPos.z);
+            }
+
+            sourceElement.connect(pannerNode);
+            pannerNode.connect(masterGain);
+
+            console.log("Audio Context Initialized with PannerNode");
+
+            // Generate the beep sound immediately after context is created
+            createBeepDataURL(440, 1).then(url => {
+                 if (url) {
+                    audioSourceUrl = url;
+                    audioElement.src = audioSourceUrl;
+                    console.log("Generated beep audio and set as Blob URL.");
+                    // Re-enable button if it was disabled due to missing src
+                    if (isAudioEnabled) playSoundButton.disabled = false;
+                 }
+            }).catch(e => {
+                 console.error("Failed to generate beep URL:", e);
+                 // Disable button or show error?
+                 playSoundButton.disabled = true;
+            });
+        } catch (e) {
+            console.error("Error initializing Audio Context:", e);
+            alert("Error initializing Audio Context. Your browser might not support the Web Audio API.");
+            isAudioEnabled = false;
+            enableAudioCheckbox.checked = false;
+            playSoundButton.disabled = true;
         }
-
-        masterGain = audioContext.createGain();
-        masterGain.gain.value = parseFloat(volumeSlider.value); 
-        masterGain.connect(audioContext.destination); 
-
-        audioElement = new Audio();
-        audioElement.src = createBeepDataURL(440, 1); 
-        if (!audioElement.src) {
-            console.warn("Beep generation failed, trying placeholder path.");
-        }
-        audioElement.crossOrigin = 'anonymous';
-        audioElement.loop = true;
-
-        sourceElement = audioContext.createMediaElementSource(audioElement);
-
-        pannerNode = audioContext.createPanner();
-        pannerNode.panningModel = 'HRTF'; 
-        pannerNode.distanceModel = 'inverse'; 
-        pannerNode.refDistance = 1;
-        pannerNode.maxDistance = 100; 
-        pannerNode.rolloffFactor = 1;
-        pannerNode.coneInnerAngle = 360; 
-        pannerNode.coneOuterAngle = 0;
-        pannerNode.coneOuterGain = 0;
-
-        const sourceInitialPos = new THREE.Vector3(5, 1, -5);
-        if (typeof pannerNode.positionX === 'object') { 
-            pannerNode.positionX.value = sourceInitialPos.x;
-            pannerNode.positionY.value = sourceInitialPos.y;
-            pannerNode.positionZ.value = sourceInitialPos.z;
-        } else if (typeof pannerNode.setPosition === 'function') { 
-            pannerNode.setPosition(sourceInitialPos.x, sourceInitialPos.y, sourceInitialPos.z);
-        }
-
-        sourceElement.connect(pannerNode);
-        pannerNode.connect(masterGain);
-
-        console.log("Audio Context Initialized with PannerNode");
     }
 }
 
@@ -78,20 +119,19 @@ function createBeepDataURL(frequency = 440, duration = 0.1) {
     const OfflineAudioContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     if (!OfflineAudioContext) {
         console.error("OfflineAudioContext not supported. Cannot generate beep.");
-        return null;
+        return Promise.reject("OfflineAudioContext not supported"); // Return a rejected promise
     }
 
-    const sampleRate = 44100; 
+    const sampleRate = 44100;
     const offlineCtx = new OfflineAudioContext(1, sampleRate * duration, sampleRate);
     const oscillator = offlineCtx.createOscillator();
     const gainNode = offlineCtx.createGain();
 
     oscillator.type = 'sine';
     oscillator.frequency.setValueAtTime(frequency, offlineCtx.currentTime);
-    gainNode.gain.setValueAtTime(0.5, offlineCtx.currentTime); 
-    gainNode.gain.exponentialRampToValueAtTime(0.001, offlineCtx.currentTime + duration * 0.9); 
-    gainNode.gain.setValueAtTime(0, offlineCtx.currentTime + duration); 
-
+    gainNode.gain.setValueAtTime(0.5, offlineCtx.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, offlineCtx.currentTime + duration * 0.9);
+    gainNode.gain.setValueAtTime(0, offlineCtx.currentTime + duration);
 
     oscillator.connect(gainNode);
     gainNode.connect(offlineCtx.destination);
@@ -99,25 +139,22 @@ function createBeepDataURL(frequency = 440, duration = 0.1) {
     oscillator.start(0);
     oscillator.stop(offlineCtx.currentTime + duration);
 
-
     return new Promise((resolve, reject) => {
         offlineCtx.startRendering().then(renderedBuffer => {
-            const wav = audioBufferToWav(renderedBuffer);
-            const blob = new Blob([wav], { type: 'audio/wav' });
-            const url = URL.createObjectURL(blob);
-            resolve(url); 
+            try {
+                const wav = audioBufferToWav(renderedBuffer);
+                const blob = new Blob([wav], { type: 'audio/wav' });
+                const url = URL.createObjectURL(blob);
+                resolve(url);
+            } catch (e) {
+                 console.error("Error converting buffer to WAV:", e);
+                 reject(e);
+            }
         }).catch(e => {
             console.error("Error rendering audio:", e);
             reject(e);
         });
-    }).then(url => {
-        audioElement.src = url; 
-        console.log("Generated beep audio and set as Blob URL.");
-    }).catch(() => {
-         console.error("Failed to generate or set beep URL.");
     });
-
-    return null;
 }
 
 function audioBufferToWav(buffer) {
@@ -130,19 +167,19 @@ function audioBufferToWav(buffer) {
         btwSample,
         btwOffset = 0,
         btwPos = 0;
-    setUint32(0x46464952); 
-    setUint32(btwLength - 8); 
-    setUint32(0x45564157); 
-    setUint32(0x20746d66); 
-    setUint32(16); 
-    setUint16(1); 
+    setUint32(0x46464952);
+    setUint32(btwLength - 8);
+    setUint32(0x45564157);
+    setUint32(0x20746d66);
+    setUint32(16);
+    setUint16(1);
     setUint16(numOfChan);
     setUint32(buffer.sampleRate);
-    setUint32(buffer.sampleRate * 2 * numOfChan); 
-    setUint16(numOfChan * 2); 
-    setUint16(16); 
-    setUint32(0x61746164); 
-    setUint32(btwLength - btwPos - 4); 
+    setUint32(buffer.sampleRate * 2 * numOfChan);
+    setUint16(numOfChan * 2);
+    setUint16(16);
+    setUint32(0x61746164);
+    setUint32(btwLength - btwPos - 4);
 
     function setUint16(data) {
         btwView.setUint16(btwPos, data, true);
@@ -159,9 +196,9 @@ function audioBufferToWav(buffer) {
 
     while (btwPos < btwLength) {
         for (btwIndex = 0; btwIndex < numOfChan; btwIndex++) {
-            btwSample = Math.max(-1, Math.min(1, btwChnls[btwIndex][btwOffset])); 
-            btwSample = (0.5 + btwSample < 0 ? btwSample * 32768 : btwSample * 32767) | 0; 
-            btwView.setInt16(btwPos, btwSample, true); 
+            btwSample = Math.max(-1, Math.min(1, btwChnls[btwIndex][btwOffset]));
+            btwSample = (0.5 + btwSample < 0 ? btwSample * 32768 : btwSample * 32767) | 0;
+            btwView.setInt16(btwPos, btwSample, true);
             btwPos += 2;
         }
         btwOffset++;
@@ -180,7 +217,7 @@ scene.add(floor);
 const sourceGeometry = new THREE.SphereGeometry(0.5, 32, 32);
 const sourceMaterial = new THREE.MeshBasicMaterial({ color: 0xff0000 });
 const soundSourceMesh = new THREE.Mesh(sourceGeometry, sourceMaterial);
-soundSourceMesh.position.set(5, 1, -5); 
+soundSourceMesh.position.set(5, 1, -5);
 scene.add(soundSourceMesh);
 
 const wallGeometry = new THREE.BoxGeometry(1, 5, 10);
@@ -194,7 +231,7 @@ wall2.position.set(10, 2.5, 0);
 wall2.rotation.y = Math.PI / 2;
 scene.add(wall2);
 
-const ambientLight = new THREE.AmbientLight(0x404040); 
+const ambientLight = new THREE.AmbientLight(0x404040);
 scene.add(ambientLight);
 const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
 directionalLight.position.set(5, 10, 7.5);
@@ -202,16 +239,42 @@ scene.add(directionalLight);
 
 // --- Controls ---
 const controls = new PointerLockControls(camera, document.body);
-scene.add(controls.getObject()); 
+scene.add(controls.getObject());
+
+// Flag to track if pointer lock is active
+let isPointerLocked = false;
+
+controls.addEventListener('lock', () => {
+    isPointerLocked = true;
+    console.log('Pointer locked');
+});
+
+controls.addEventListener('unlock', () => {
+    isPointerLocked = false;
+    console.log('Pointer unlocked');
+    // Optional: Pause audio when pointer is unlocked?
+    // if (isAudioEnabled && audioElement && !audioElement.paused) {
+    //     audioElement.pause();
+    // }
+});
 
 document.addEventListener('click', () => {
-    controls.lock();
+    // Only try to lock if not already locked
+    if (!controls.isLocked) {
+        controls.lock(); // This can sometimes cause the "exited lock" error if user escapes immediately
+    }
+
+    // Resume audio context if needed (often required after initial user gesture)
     if (audioContext && audioContext.state === 'suspended') {
-        audioContext.resume();
+        audioContext.resume()
+            .then(() => console.log("AudioContext resumed on click."))
+            .catch(handlePointerLockError); // Catch potential errors
     }
-    if (isAudioEnabled && audioElement && audioElement.paused) {
-       playSound();
-    }
+     // We might not want to automatically play sound on every click,
+     // let the play button handle that. But if we DO want click-to-play:
+    // else if (isAudioEnabled && audioElement && audioElement.paused && controls.isLocked) {
+    //    playSound(); // Attempt to play if enabled, paused, and locked
+    // }
 });
 
 const moveForward = new THREE.Vector3();
@@ -221,20 +284,24 @@ const direction = new THREE.Vector3();
 let moveF = false, moveB = false, moveL = false, moveR = false;
 
 const onKeyDown = function (event) {
+    // Only process movement keys if pointer is locked
+    if (!isPointerLocked) return;
+
     switch (event.code) {
-        case 'KeyW': moveF = true; break;
-        case 'KeyS': moveB = true; break;
-        case 'KeyA': moveL = true; break;
-        case 'KeyD': moveR = true; break;
+        case 'KeyW': case 'ArrowUp': moveF = true; break;
+        case 'KeyS': case 'ArrowDown': moveB = true; break;
+        case 'KeyA': case 'ArrowLeft': moveL = true; break;
+        case 'KeyD': case 'ArrowRight': moveR = true; break;
     }
 };
 
 const onKeyUp = function (event) {
+    // Always process key up to avoid getting stuck moving
     switch (event.code) {
-        case 'KeyW': moveF = false; break;
-        case 'KeyS': moveB = false; break;
-        case 'KeyA': moveL = false; break;
-        case 'KeyD': moveR = false; break;
+       case 'KeyW': case 'ArrowUp': moveF = false; break;
+       case 'KeyS': case 'ArrowDown': moveB = false; break;
+       case 'KeyA': case 'ArrowLeft': moveL = false; break;
+       case 'KeyD': case 'ArrowRight': moveR = false; break;
     }
 };
 
@@ -244,50 +311,89 @@ document.addEventListener('keyup', onKeyUp);
 // --- UI Event Listeners ---
 volumeSlider.addEventListener('input', (event) => {
     if (masterGain) {
-        masterGain.gain.value = parseFloat(event.target.value);
+        // Use setTargetAtTime for smoother volume changes
+        masterGain.gain.setTargetAtTime(parseFloat(event.target.value), audioContext.currentTime, 0.01);
     }
 });
 
 enableAudioCheckbox.addEventListener('change', (event) => {
     isAudioEnabled = event.target.checked;
     if (isAudioEnabled) {
-        initAudio(); 
-        if (audioContext.state === 'suspended') {
-            audioContext.resume();
+        initAudio(); // Initialize if not already done
+        if (audioContext && audioContext.state === 'suspended') {
+             audioContext.resume()
+                .then(() => console.log("AudioContext resumed by enabling checkbox."))
+                .catch(handlePointerLockError);
         }
+        playSoundButton.disabled = !audioSourceUrl; // Enable play only if URL is ready
     } else {
         if (audioElement && !audioElement.paused) {
             audioElement.pause();
+             console.log("Audio paused via checkbox.");
         }
+         playSoundButton.disabled = true; // Disable play button when audio is off
     }
-    playSoundButton.disabled = !isAudioEnabled;
+
 });
 
 playSoundButton.addEventListener('click', playSound);
-playSoundButton.disabled = !isAudioEnabled; 
+playSoundButton.disabled = true; // Initially disabled until audio is enabled AND generated
 
 function playSound() {
-    if (!isAudioEnabled || !audioContext || !audioElement || !sourceElement || !pannerNode || !audioElement.src) {
-        console.log("Audio not ready or enabled (source potentially still loading/generating).");
-        if (isAudioEnabled && !audioElement.src) {
-            console.log("Attempting to initialize audio again in case generation finished.");
-            initAudio(); 
+    if (!isAudioEnabled || !audioContext || !audioElement || !sourceElement || !pannerNode || !audioSourceUrl) {
+        console.warn("Cannot play sound: Audio not ready, not enabled, or source URL not generated yet.");
+        if (isAudioEnabled && !audioSourceUrl) {
+             console.log("Attempting to initialize audio again (beep generation might have failed/delayed).");
+             initAudio(); // Try init again, might trigger beep generation if it failed
         }
         return;
     }
+
+    // Resume context if suspended (important!)
     if (audioContext.state === 'suspended') {
         audioContext.resume().then(() => {
-            console.log("AudioContext resumed.");
-            if (audioElement.paused) {
-                 audioElement.play().catch(e => console.error("Error playing audio:", e));
-            }
-        });
+            console.log("AudioContext resumed by play button.");
+            togglePlayback(); // Proceed to play/pause after resume
+        }).catch(handlePointerLockError); // Catch errors during resume
     } else {
+        togglePlayback(); // Context is running, just toggle play/pause
+    }
+}
+
+function togglePlayback() {
+     if (!audioElement) return; // Safety check
+
+    try {
         if (audioElement.paused) {
-            audioElement.play().catch(e => console.error("Error playing audio:", e));
+            // Check if src is set correctly
+            if (!audioElement.src || audioElement.src !== audioSourceUrl) {
+                 console.warn("Audio source URL missing or changed, attempting to set again.");
+                 audioElement.src = audioSourceUrl;
+                 // It might take a moment to load the blob URL, so playing immediately might fail
+                 // A better approach might involve waiting for 'canplaythrough' event
+            }
+
+            const playPromise = audioElement.play();
+            if (playPromise !== undefined) {
+                playPromise.then(_ => {
+                    console.log("Audio playback started.");
+                     // Update UI if needed (e.g., change button text to "Pause")
+                })
+                .catch(error => {
+                     // Handle playback errors (like NotAllowedError)
+                     handlePointerLockError(error);
+                     console.error("Error playing audio:", error);
+                      // Update UI if needed (e.g., ensure button says "Play")
+                });
+            }
         } else {
-             audioElement.pause(); 
+            audioElement.pause();
+             console.log("Audio playback paused.");
+             // Update UI if needed (e.g., change button text to "Play")
         }
+    } catch (err) {
+         console.error("Error in togglePlayback:", err);
+         handlePointerLockError(err); // Use central error handler
     }
 }
 
@@ -298,52 +404,71 @@ function animate() {
     requestAnimationFrame(animate);
     const delta = clock.getDelta();
 
-    velocity.x -= velocity.x * 10.0 * delta;
-    velocity.z -= velocity.z * 10.0 * delta;
+    // Only update movement if pointer is locked
+    if (isPointerLocked) {
+        velocity.x -= velocity.x * 10.0 * delta;
+        velocity.z -= velocity.z * 10.0 * delta;
 
-    direction.z = Number(moveF) - Number(moveB);
-    direction.x = Number(moveL) - Number(moveR);
-    direction.normalize(); 
+        direction.z = Number(moveF) - Number(moveB);
+        direction.x = Number(moveL) - Number(moveR); // Corrected: moveL is negative X, moveR is positive X
+        direction.normalize();
 
-    if (moveF || moveB) velocity.z -= direction.z * 40.0 * delta;
-    if (moveL || moveR) velocity.x -= direction.x * 40.0 * delta;
+        // Apply movement based on camera direction
+        moveRight.copy(controls.getObject().getWorldDirection(new THREE.Vector3())).cross(controls.getObject().up).normalize();
+        moveForward.copy(controls.getObject().getWorldDirection(new THREE.Vector3())).normalize();
 
-    controls.moveRight(-velocity.x * delta);
-    controls.moveForward(-velocity.z * delta);
+        if (moveF || moveB) velocity.addScaledVector(moveForward, (Number(moveF) - Number(moveB)) * 40.0 * delta);
+        if (moveL || moveR) velocity.addScaledVector(moveRight, (Number(moveR) - Number(moveL)) * 40.0 * delta); // Corrected direction for A/D
 
-    if (isAudioEnabled && audioContext && pannerNode) { 
+        controls.moveRight(-velocity.x * delta); // Strafing
+        controls.moveForward(-velocity.z * delta); // Forward/Backward - Note: PointerLockControls uses camera space movement
+
+        // Direct position manipulation based on calculated velocity in world space:
+        // controls.getObject().position.addScaledVector(velocity, delta); // Alternative if moveForward/moveRight have issues
+    } else {
+        // Optionally stop movement completely when pointer is unlocked
+        velocity.set(0, 0, 0);
+    }
+
+    // --- Audio Listener and Panner Update ---
+    if (isAudioEnabled && audioContext && pannerNode && audioContext.state === 'running') {
         const listener = audioContext.listener;
         const listenerPosition = controls.getObject().position;
+        // Get camera's world direction and up vectors
         const cameraDirection = camera.getWorldDirection(new THREE.Vector3());
-        const cameraUp = camera.up;
+        const cameraUp = camera.up; // Camera's local up is usually sufficient unless rolling
 
-        if (listener && typeof listener.positionX === 'object') { 
-            listener.positionX.setValueAtTime(listenerPosition.x, audioContext.currentTime);
-            listener.positionY.setValueAtTime(listenerPosition.y, audioContext.currentTime);
-            listener.positionZ.setValueAtTime(listenerPosition.z, audioContext.currentTime);
-            listener.forwardX.setValueAtTime(cameraDirection.x, audioContext.currentTime);
-            listener.forwardY.setValueAtTime(cameraDirection.y, audioContext.currentTime);
-            listener.forwardZ.setValueAtTime(cameraDirection.z, audioContext.currentTime);
-            listener.upX.setValueAtTime(cameraUp.x, audioContext.currentTime);
-            listener.upY.setValueAtTime(cameraUp.y, audioContext.currentTime);
-            listener.upZ.setValueAtTime(cameraUp.z, audioContext.currentTime);
-        } else if (listener && typeof listener.setOrientation === 'function') { 
+        const currentTime = audioContext.currentTime;
+
+        // Update Listener Position and Orientation using setValueAtTime for smooth transitions
+        if (listener && typeof listener.positionX === 'object') { // Standard API
+            listener.positionX.setTargetAtTime(listenerPosition.x, currentTime, 0.01);
+            listener.positionY.setTargetAtTime(listenerPosition.y, currentTime, 0.01);
+            listener.positionZ.setTargetAtTime(listenerPosition.z, currentTime, 0.01);
+            listener.forwardX.setTargetAtTime(cameraDirection.x, currentTime, 0.01);
+            listener.forwardY.setTargetAtTime(cameraDirection.y, currentTime, 0.01);
+            listener.forwardZ.setTargetAtTime(cameraDirection.z, currentTime, 0.01);
+            listener.upX.setTargetAtTime(cameraUp.x, currentTime, 0.01);
+            listener.upY.setTargetAtTime(cameraUp.y, currentTime, 0.01);
+            listener.upZ.setTargetAtTime(cameraUp.z, currentTime, 0.01);
+        } else if (listener && typeof listener.setOrientation === 'function') { // Older API fallback (less common now)
+             // Direct setting might be less smooth but necessary for older browsers
+            listener.setPosition(listenerPosition.x, listenerPosition.y, listenerPosition.z);
             listener.setOrientation(
                 cameraDirection.x, cameraDirection.y, cameraDirection.z,
                 cameraUp.x, cameraUp.y, cameraUp.z
             );
-            listener.setPosition(listenerPosition.x, listenerPosition.y, listenerPosition.z);
         }
 
+        // Update PannerNode Position
         const sourcePosition = soundSourceMesh.position;
-        if (typeof pannerNode.positionX === 'object') { 
-            pannerNode.positionX.setValueAtTime(sourcePosition.x, audioContext.currentTime);
-            pannerNode.positionY.setValueAtTime(sourcePosition.y, audioContext.currentTime);
-            pannerNode.positionZ.setValueAtTime(sourcePosition.z, audioContext.currentTime);
-        } else if (typeof pannerNode.setPosition === 'function') { 
+         if (typeof pannerNode.positionX === 'object') { // Standard API
+            pannerNode.positionX.setTargetAtTime(sourcePosition.x, currentTime, 0.01);
+            pannerNode.positionY.setTargetAtTime(sourcePosition.y, currentTime, 0.01);
+            pannerNode.positionZ.setTargetAtTime(sourcePosition.z, currentTime, 0.01);
+        } else if (typeof pannerNode.setPosition === 'function') { // Older API fallback
             pannerNode.setPosition(sourcePosition.x, sourcePosition.y, sourcePosition.z);
         }
-
     }
 
     renderer.render(scene, camera);
@@ -355,4 +480,10 @@ window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
 }, false);
 
+// Start animation loop
 animate();
+
+// Initial setup checks
+if (!isAudioEnabled) {
+    playSoundButton.disabled = true;
+}
